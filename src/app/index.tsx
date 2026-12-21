@@ -6,17 +6,17 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  type ScrollViewInstance,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   historicalLogs,
+  workoutPresets,
   type ExercisePreset,
   type HistoricalLog,
   type WorkoutId,
-  workoutPresets,
 } from '@/data/workout-history';
 
 const STORAGE_KEY = 'workout-tracker.saved-logs.v1';
@@ -157,9 +157,25 @@ export default function HomeScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedMessage, setSavedMessage] = useState('');
+  const [saveProgress, setSaveProgress] = useState(0);
   const scrollView = useRef<ScrollViewInstance>(null);
   const didInitialScroll = useRef(false);
   const shouldScrollAfterSave = useRef(false);
+  const savePressStartedAt = useRef<number | null>(null);
+  const saveProgressInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const saveHoldTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (saveProgressInterval.current !== null) {
+        clearInterval(saveProgressInterval.current);
+      }
+      if (saveHoldTimeout.current !== null) {
+        clearTimeout(saveHoldTimeout.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -297,6 +313,47 @@ export default function HomeScreen() {
       setSaveError(`Workout could not be saved: ${errorMessage(error)}`);
       setSavedMessage('');
     }
+  }
+
+  function startSaveProgress() {
+    if (saveProgressInterval.current !== null) {
+      clearInterval(saveProgressInterval.current);
+    }
+    if (saveHoldTimeout.current !== null) {
+      clearTimeout(saveHoldTimeout.current);
+    }
+    savePressStartedAt.current = Date.now();
+    setSaveProgress(0);
+    saveProgressInterval.current = setInterval(() => {
+      if (savePressStartedAt.current !== null) {
+        setSaveProgress(Math.min((Date.now() - savePressStartedAt.current) / 1000, 1));
+      }
+    }, 16);
+    saveHoldTimeout.current = setTimeout(completeSavePress, 1000);
+  }
+
+  function stopSaveProgress() {
+    if (saveProgressInterval.current !== null) {
+      clearInterval(saveProgressInterval.current);
+      saveProgressInterval.current = null;
+    }
+    if (saveHoldTimeout.current !== null) {
+      clearTimeout(saveHoldTimeout.current);
+      saveHoldTimeout.current = null;
+    }
+    savePressStartedAt.current = null;
+    setSaveProgress(0);
+  }
+
+  function completeSavePress() {
+    if (saveProgressInterval.current !== null) {
+      clearInterval(saveProgressInterval.current);
+      saveProgressInterval.current = null;
+    }
+    saveHoldTimeout.current = null;
+    savePressStartedAt.current = null;
+    setSaveProgress(1);
+    void saveWorkout();
   }
 
   function toggleLog(id: string) {
@@ -590,15 +647,18 @@ export default function HomeScreen() {
               accessibilityRole="button"
               accessibilityLabel="Hold for one second to save workout"
               disabled={!storageReady || Boolean(loadError)}
-              delayLongPress={1000}
-              onLongPress={saveWorkout}
-              style={({ pressed }) => [
+              onPressIn={startSaveProgress}
+              onPressOut={stopSaveProgress}
+              style={[
                 styles.saveButton,
                 (!storageReady || Boolean(loadError)) && styles.saveButtonDisabled,
-                pressed && styles.pressed,
               ]}>
-              <Text style={styles.saveButtonText}>
-                {storageReady ? 'Hold 1 second to save' : 'Loading…'}
+              <View
+                pointerEvents="none"
+                style={[styles.saveProgress, { width: `${saveProgress * 100}%` }]}
+              />
+              <Text selectable={false} style={styles.saveButtonText}>
+                {storageReady ? 'Hold to save' : 'Loading…'}
               </Text>
             </Pressable>
           </View>
@@ -858,6 +918,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     minHeight: 48,
     marginTop: 18,
+    overflow: 'hidden',
+    position: 'relative',
+    userSelect: 'none',
+  },
+  saveProgress: {
+    backgroundColor: '#58754f',
+    bottom: 0,
+    left: 0,
+    position: 'absolute',
+    top: 0,
   },
   saveButtonDisabled: {
     opacity: 0.45,
@@ -866,6 +936,8 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 15,
     fontWeight: '600',
+    userSelect: 'none',
+    zIndex: 1,
   },
   pressed: {
     opacity: 0.72,
